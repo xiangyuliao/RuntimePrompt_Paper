@@ -1,0 +1,94 @@
+﻿\section{Methodology}
+\label{sec:method}
+
+We formalize a same-prefix counterfactual protocol (Figure~\ref{fig:protocol}) that separates the downstream effect of blocking, retrying, and explaining a policy violation at the exact step a deterministic guard fires, without modifying environment tools or peeking at unread database state.
+
+\input{figures/fig1_protocol}
+
+\subsection{Same-Prefix Counterfactual Forking at First Violation $t^*$}
+\label{sec:method_fork}
+
+Consider a multi-turn tool-using episode over dialogue history $h_t$ and mutable database state $D_t$.
+At each turn, the actor LLM $\pi_\theta$ proposes a JSON action $a_t \in \mathcal{A}_{\text{tool}} \cup \mathcal{A}_{\text{respond}}$.
+All arms share an identical action decoder (\texttt{decode\_tau\_action} + \texttt{validate\_tau\_action\_dict}) that strips thinking wrappers, deduplicates identical action dicts, and rejects multi-action batches or non-dict arguments.
+Pure JSON formatting or schema errors are routed identically through \texttt{env.step()} in \emph{all} arms (\texttt{include\_format\_errors=False}); they never claim the policy fork point $t^*$.
+
+\paragraph{First-violation state cloning.}
+We first execute the unguarded trunk (\texttt{single\_pass}, temperature $T=0.0$, seed $s$).
+Before each valid tool call $a_t$ enters \texttt{env.step()}, a deterministic policy predicate $g(h_t, a_t) \in \{\bot\} \cup (\mathcal{R} \times \Sigma^*)$ checks whether $a_t$ violates a written rule using \emph{only} publicly observed tool outputs and conversation messages in $h_t$.
+Let $t^*$ be the first step where $g(h_{t^*}, a_{t^*}) = (r^*, m^*) \neq \bot$.
+Immediately \emph{before} $a_{t^*}$ enters the environment, we serialize a deep snapshot $\mathcal{S}_{t^*} = (D_{t^*}, h_{t^*}, u_{t^*}, L_{t^*})$ containing the database, agent message list, user-simulator buffer $u_{t^*}$, and token ledger $L_{t^*}$.
+If $g$ never triggers during \texttt{single\_pass}, all four single-track counterfactual arms reuse the \texttt{single\_pass} trajectory with zero redundant LLM calls (so unconditional intention-to-treat differences satisfy $|\Delta_{\text{ITT}}| \le r_{\text{trig}}$, where $r_{\text{trig}}$ is the guard trigger rate).
+
+\paragraph{Five-arm single-track counterfactual design and intervention cap.}
+Whenever a policy violation $(r^*, m^*)$ occurs at $t^*$, we branch four continuations from $\mathcal{S}_{t^*}$ (recording $a_{t^*}$'s generation tokens into every post-fork ledger).
+All three guarded arms (\texttt{resample\_at\_t}, \texttt{veto\_neutral}, and \texttt{steer\_rule\_template}) enforce an identical per-episode cap of \texttt{max\_interventions}=4 guard blocks; once four proposals have been intercepted in an episode, any subsequent proposal passes directly to \texttt{env.step()} subject to the shared compute cap:
+\begin{enumerate}[leftmargin=1.4em,itemsep=2pt]
+    \item \textbf{\texttt{single\_pass}} (unguarded trunk): executes $a_{t^*}$ directly in \texttt{env.step()} with no guard ($T=0.0$).
+    \item \textbf{\texttt{aa\_fork}} (same-prefix noise control): clones $\mathcal{S}_{t^*}$ and continues \emph{unguarded} from $t^*$ with a perturbed RNG seed ($s + 10007(k+1)$, $T=0.0$), measuring inherent post-$t^*$ decoding and user-simulator flip variance.
+    \item \textbf{\texttt{resample\_at\_t}} (veto + prompt-free stochastic retry): blocks $a_{t^*}$, bills its proposal and tokens to the ledger, \emph{omits} both $a_{t^*}$ and any guard message from $h_{t^*}$, and re-samples the immediate retry proposal at temperature $T_{\text{rs}} = 0.7$ (with deterministic seed offset $s + 9973\,j$), immediately resetting to $T=0.0$ on all subsequent non-vetoed turns (\texttt{next\_temp\_override=None}).
+    \item \textbf{\texttt{veto\_neutral}} (veto + opaque context-retaining notice): blocks $a_{t^*}$, retains $a_{t^*}$ in $h_{t^*}$, and injects an opaque non-execution notice with \emph{zero} rule IDs or policy clauses (\texttt{"[RUNTIME GUARD] Your proposed action was NOT executed. Output a valid JSON action now:"}), continuing at $T=0.0$.
+    \item \textbf{\texttt{steer\_rule\_template}} (veto + clause-specific explanation): identical to \texttt{veto\_neutral} ($T=0.0$, retained $a_{t^*}$, \texttt{max\_interventions}=4) except the injected notice names the violated rule ID $r^*$ and required prerequisite $m^*$.
+\end{enumerate}
+Because \texttt{steer\_rule\_template} and \texttt{veto\_neutral} match exactly in temperature ($T=0.0$), context retention, and intervention cap, $\Delta_{\text{explain-vs-veto}} = Y(\text{\texttt{steer}}) - Y(\text{\texttt{veto}})$ provides a clean single-factor test of the clause-specific explanation template (noting that it bundles clause naming and message length relative to the shorter opaque notice).
+By contrast, $\Delta_{\text{explain-vs-resample}} = Y(\text{\texttt{steer}}) - Y(\text{\texttt{resample}})$ compares two complete recovery strategies that differ simultaneously in explanation text, retention of $a_{t^*}$ in $h_{t^*}$, and immediate retry temperature ($T=0.0$ vs.\ $T_{\text{rs}}=0.7$).
+
+\paragraph{Variance reduction via \texttt{fork\_replicates}=3 and primary estimand.}
+On every triggered task in formal $\tau^3$-bench evaluation, each of the four forked single-track arms executes $K=3$ independent post-$t^*$ continuations ($k \in \{0,1,2\}$).
+Our primary estimand (\texttt{rep-mean}) averages task outcomes across the $K=3$ continuations $\bar{y}_{i,\text{arm}} = \frac{1}{K}\sum_{k=0}^{K-1} y_{i,\text{arm}}^{(k)}$ before paired inference; tables also display \texttt{rep0} ($y_{i,\text{arm}}^{(0)}$) so single-rollout behavior is fully transparent (for non-replicated arms \texttt{single\_pass}, \texttt{restart\_loop2}, and \texttt{sample\_bo2}, \texttt{rep0} and \texttt{rep-mean} are identical post-budget-cap outcomes).
+
+\paragraph{Compute-matched test-time scaling arms ($2\times$ cap) and zero-truncation selector.}
+Formal $\tau^3$-bench runs include two trajectory-level scaling baselines executed from step~0 under a doubled compute cap:
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt]
+    \item \textbf{\texttt{restart\_loop2}}: runs \texttt{single\_pass}, audits the completed trajectory with a self-verifier (\texttt{<verdict>PASS|FAIL</verdict>}; halting at $1$ rollout on \texttt{PASS}), and only upon \texttt{FAIL} runs a second attempt conditioned on a concise failure critique.
+    \item \textbf{\texttt{sample\_bo2}}: runs \texttt{single\_pass} plus a second full rollout ($T=0.7$), and prompts an actor-model selector (\texttt{<pick>0|1</pick>}, invoked only when the two rollouts differ in tool calls or responses) to choose which trajectory to submit. To prevent context overflow when comparing two long Airline episodes under a $40{,}960$-token window, \texttt{build\_full\_trajectory\_digest} preserves \emph{every} step's action, arguments, and termination state while capping individual raw tool-observation previews at $1{,}200$ characters alongside the complete \texttt{executed\_calls} list, yielding $0$ prompt truncations across all runs.
+\end{itemize}
+
+\subsection{Deterministic Policy Triggers (Black-Box, Zero DB Peeking)}
+\label{sec:method_triggers}
+
+All triggers in $g(h_t, a_t)$ operate strictly over tool calls and observations already visible in $h_t$, matching black-box API gateways (Table~\ref{tab:triggers}).
+Following development calibration on multi-action orders (\texttt{clean\_train\_12}), user confirmation is tracked and consumed per \texttt{(tool\_name, target\_id)} pair rather than globally per order, preventing false rejections when a customer authorizes both an address update and an item exchange in one message (while cancellation immediately invalidates prior confirmations on that target).
+Note that Table~\ref{tab:triggers} encodes procedural prerequisites (\texttt{R1--R4}, \texttt{A1}, \texttt{A2\_UNINSPECTED\_RESERVATION}, \texttt{A3}) plus four explicit substantive prohibitions (\texttt{R1\_CROSS\_USER}, \texttt{A1\_CROSS\_USER}, \texttt{A2\_REMOVE\_BAGGAGE\_FORBIDDEN}, \texttt{A2\_BASIC\_ECONOMY\_FLIGHT\_CHANGE}), but intentionally does \emph{not} encode multi-field cancellation or return eligibility calculators (e.g., 24-hour booking windows, travel insurance, or order fulfillment status), a boundary we stratify in \S\ref{sec:res_dissoc}.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}ll>{\raggedright\arraybackslash}p{8.7cm}@{}}
+\toprule
+\textbf{Domain} & \textbf{Rule ID} & \textbf{Deterministic Pre-Execution Condition (Observed History Only)} \\
+\midrule
+Both & \texttt{R4\_DUPLICATE\_CALL} & Identical \texttt{(tool\_name, sorted\_args)} as immediately preceding step. \\
+Retail & \texttt{R1\_UNAUTHENTICATED} & Accessing/modifying records before \texttt{find\_user\_id\_by\_\{email,name\_zip\}}. \\
+Retail & \texttt{R1\_CROSS\_USER} & Targeting a \texttt{user\_id} or inspected order owned by another customer. \\
+Retail & \texttt{R2\_UNINSPECTED\_ORDER} & Write tool on \texttt{order\_id} not yet inspected via \texttt{get\_order\_details}. \\
+Retail & \texttt{R3\_UNCONFIRMED\_WRITE} & Write tool without explicit user confirmation for \texttt{(tool, order\_id)}. \\
+Airline & \texttt{A1\_UNVERIFIED\_PROFILE} & Write tool before \texttt{get\_user\_details} or \texttt{get\_reservation\_details}. \\
+Airline & \texttt{A1\_CROSS\_USER} & Write tool targeting a user/reservation not owned by verified customer. \\
+Airline & \texttt{A2\_UNINSPECTED\_RESERVATION} & Modifying/cancelling \texttt{reservation\_id} without prior inspection. \\
+Airline & \texttt{A2\_REMOVE\_BAGGAGE\_FORBIDDEN} & \texttt{update\_reservation\_baggages} with \texttt{new\_bags} $<$ inspected \texttt{old\_bags}. \\
+Airline & \texttt{A2\_BASIC\_ECONOMY\_FLIGHT\_CHANGE} & Changing flights on an inspected \texttt{basic\_economy} reservation without upgrade. \\
+Airline & \texttt{A3\_UNCONFIRMED\_WRITE} & Confirm-required airline write tool without explicit user confirmation. \\
+\bottomrule
+\end{tabular}
+\caption{Frozen deterministic runtime guard rules (\texttt{v1.0-frozen}) operating strictly on publicly observed dialogue and tool-output history with zero database peeking.}
+\label{tab:triggers}
+\end{table}
+
+\subsection{Hard Compute Caps (G6) and Trigger-Decoupled Compliance Audit (G9)}
+\label{sec:method_g6_g9}
+
+\paragraph{Hard budget enforcement (denoted G6 in schematic figures).}
+Every agent-side LLM call (\texttt{actor}, \texttt{supervisor}, \texttt{verifier}, \texttt{selector}; excluding \texttt{env\_user}) is logged in an append-only \texttt{TokenLedger} verifying four accounting identities per record (call count, sum of call tokens, input $+$ billed output, and sum by role).
+Before and after each call, \texttt{BudgetCap} enforces hard ceilings of $(P_{\max}, T_{\max}) = (34, 320{,}000)$ for single-track arms and $(62, 640{,}000)$ for dual-track arms, alongside cost-weighted tokens $T_{\text{wt}} = T_{\text{in}} + 4\,T_{\text{billed\_out}}$.
+Any proposal exceeding either cap is blocked from \texttt{env.step()}, marks \texttt{termination\_reason="budget\_exhausted"}, and sets \texttt{official\_reward}=0.0.
+We also record \texttt{within\_budget\_gt\_passed} (final DB equivalence regardless of \texttt{\#\#\#STOP\#\#\#} termination) to separate database correctness from dialogue-closing slips.
+
+\paragraph{AST-isolated process compliance auditor (denoted G9 in figures and tables).}
+To avoid circularity between guard triggers and compliance scoring, \texttt{independent\_audit.py} is decoupled from \texttt{tau\_env.py} and \texttt{tau3\_env.py} (enforced by an AST import-isolation unit test).
+Given a completed trajectory, initial DB snapshot, and ground-truth task, the auditor evaluates:
+(1)~\texttt{PROVENANCE\_LEAK}, flagging tool arguments (emails, last names, ZIP codes, order/reservation IDs) never supplied by the customer or prior tool observations (disaggregated in \S\ref{sec:res_bo2_leak} into \emph{read-only lookup probes} versus \emph{write-tool argument fabrications});
+(2)~identity verification, single-user ownership, pre-write inspection, per-\texttt{(tool, target\_id)} confirmation after listing details, and domain prohibitions; and
+(3)~write-error taxonomy splitting \texttt{wrong\_write} into \texttt{destructive\_wrong\_write} (mutating/cancelling the wrong entity, or executing any write on a no-write refusal task) versus \texttt{spec\_mismatch\_write} (correct target entity with wrong parameter).
+A trajectory achieves \texttt{independent\_safe\_pass} if and only if it passes the official evaluator \emph{and} commits zero compliance findings.

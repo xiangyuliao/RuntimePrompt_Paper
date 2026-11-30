@@ -1,0 +1,53 @@
+﻿\section{Repository Freeze and Experimental Setup}
+\label{sec:setup}
+
+To prevent post-hoc tuning of policy triggers or compliance rules on formal test tasks, we followed a two-stage calibrate-then-freeze workflow: all trigger and auditor refinements were developed on a zero-overlap calibration pool (\texttt{Clean Dev-200}), after which all 11 harness files and pre-specified hypotheses were locked in Git tag \texttt{v1.0-frozen} prior to running any formal $\tau^3$-bench task (note: pre-specified via immutable repository tag rather than an external registry such as OSF or AsPredicted).
+
+\subsection{Zero-Overlap Development Calibration (\texttt{Clean Dev-200})}
+\label{sec:setup_gatec}
+
+From the legacy $\tau$-bench \texttt{RETAIL\_TRAIN} split ($500$ tasks; \citealp{yao2024taubench}), we deterministically removed:
+(i)~$19$ tasks whose ground-truth actions raise tool errors (including $5$ no-op DB tasks);
+(ii)~$90$ tasks sharing any \texttt{\#W} order ID with formal $\tau^3$-bench Retail (\texttt{base}=114) or our 20-task prototype; and
+(iii)~$34$ synthetic tasks whose ground-truth item modification sets \texttt{old\_item\_id} equal to \texttt{new\_item\_id}.
+From the resulting $357$-task pool, we fixed the first $200$ tasks (\texttt{Clean Dev-200}) and ran all five single-track arms across two models ($2{,}000$ pre-freeze calibration records, $2{,}000/2{,}000$ ledger checks passed, $0$ prompt truncations):
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt]
+    \item \textbf{Open-weight baseline}: \texttt{ollama/qwen3-8b:nothink} (\texttt{Q4\_K\_M} GGUF, native \texttt{think=False}, verified ChatML template, \texttt{num\_ctx}=24{,}576, $98.28\text{M}$ unique tokens, $\$0.00$).
+    \item \textbf{Commercial cloud reference}: \texttt{gemini/gemini-3.5-flash-lite} ($14.21\text{M}$ unique tokens, $\$5.02$ in API credits; all paid API calls ceased after calibration).
+\end{itemize}
+On \texttt{Clean Dev-200}, same-prefix A/A flips on \texttt{Qwen3-8B} reached \GateCQwenAAFlipRate{} (\GateCQwenAAFlips{}/\GateCQwenForkedN{} triggered tasks), exceeding our $5.0\%$ noise threshold.
+Before tagging \texttt{v1.0-frozen}, we therefore updated $3/11$ harness files (\texttt{tau\_forked.py}, \texttt{independent\_audit.py}, \texttt{run\_gate\_c\_pilot.py}) to enable \texttt{fork\_replicates}=3, per-\texttt{(tool\_name, target\_id)} confirmation consumption, and per-order auditor modification counting; hence the $2{,}000$ calibration records reflect the pre-freeze harness, whereas all $9{,}884$ formal $\tau^3$-bench cells verify bit-for-bit against all $11/11$ \texttt{v1.0-frozen} SHA-256 digests.
+
+\subsection{Formal Benchmark Scope, Hypotheses, and Inference}
+\label{sec:setup_formal}
+
+\paragraph{Single-control transactional domain selection ($\tau^3$-bench \texttt{v1.0.1}).}
+Upstream $\tau^2$/$\tau^3$-bench spans four domains: \texttt{Retail}, \texttt{Airline}, \texttt{Telecom}, and \texttt{Banking-Knowledge} \citep{barres2025tau2bench}.
+Because our protocol targets single-agent pre-execution write guards over transactional databases, we evaluate the complete \texttt{base} splits of the two single-control transactional policy domains in $\tau^3$-bench \texttt{v1.0.1} (incorporating 75+ task fixes over $\tau^2$-bench): Airline ($50$ tasks: $20$ test $+$ $30$ train, $100\%$ deterministic \texttt{ENV/DB+COMMUNICATE} scoring) and Retail ($114$ tasks: $40$ test $+$ $74$ train), totaling $164$ tasks with zero \texttt{\#W} overlap with \texttt{Clean Dev-200}.
+We exclude \texttt{Telecom-114} (a dual-control troubleshooting environment where the customer directly executes device actions alongside the agent) and \texttt{Banking-Knowledge} (retrieval-heavy policy QA rather than transactional write-gate workflows).
+Because Airline flight-search observations reach $30{,}358$ prompt tokens (\texttt{tau3\_airline\_45}), all formal runs pass CLI flag \texttt{{-}{-}num-ctx 40960}, yielding $0$ prompt truncations across all $9{,}884$ formal cells without modifying any frozen file.
+User simulators enforce the upstream termination rule prohibiting \texttt{\#\#\#STOP\#\#\#} inside confirmation turns (\texttt{strip\_premature\_stop=False}).
+
+\paragraph{Pre-specified hypotheses, strata, and erratum.}
+Prior to formal $\tau^3$-bench runs, \texttt{PREREGISTRATION\_V1\_FROZEN.md} specified three hypotheses:
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt]
+    \item \textbf{H1 (Opaque veto harm)}: on models with frequent early violations, \texttt{veto\_neutral} underperforms \texttt{single\_pass} and \texttt{resample\_at\_t} due to context-polluting blind retries.
+    \item \textbf{H2 (Aggregate efficacy of textual explanation)}: on unstratified \texttt{All-164} under identical $\mathcal{S}_{t^*}$ and \texttt{BudgetCap(34, 320k)}, \texttt{steer\_rule\_template} achieves positive paired gain ($\Delta > 0$) over \texttt{veto\_neutral} (single-factor text contrast) and \texttt{resample\_at\_t} (composite contrast) in official reward and safe pass.
+    \item \textbf{H3 (Compute-matched scaling comparison)}: positioning single-track mid-execution guards against $2\times$-cap \texttt{restart\_loop2} and \texttt{sample\_bo2} across token cost, official reward, safe pass, and destructive writes.
+\end{itemize}
+Inference uses a 10,000-iteration task-clustered paired bootstrap constructing $95\%$ difference confidence intervals and $90\%$ two one-sided tests (TOST) equivalence intervals \citep{schuirmann1987comparison} against a $\pm 5.0$\,pp margin (averaging across $K=3$ replicates and seeds within each independent \texttt{task\_id}).
+This $\pm 5.0$\,pp absolute TOST tolerance was locked prior to formal runs by reference to \texttt{Clean Dev-200} baseline pass rates ($36.5\%$--$53.5\%$); although it spans a larger relative proportion ($\sim 31\%$) on the harder formal benchmark (\texttt{veto\_neutral} $16.38\%$), we report it unchanged per pre-specification and pair it with domain and task-type stratification to test whether aggregate equivalence masks subgroup divergence.
+Four sensitivity checks were pre-specified: (1)~domain (\texttt{Airline-50} vs.\ \texttt{Retail-114}), (2)~official \texttt{test-60}, (3)~purely deterministic \texttt{Non-NL-124}, and (4)~excluding ground-truth tool-error tasks (\texttt{Retail id="64", "105"}) and no-write refusal tasks.
+\emph{Pre-specification erratum and post-hoc boundary:} \texttt{PREREGISTRATION\_V1\_FROZEN.md} (\S3) wrote ``Retail $11$, Airline $24$'' refusal tasks by inadvertently counting anomalous task \texttt{tau3\_retail\_105} (whose ground-truth write call raises a tool error, leaving \texttt{gt\_db\_hash == initial\_db\_hash}); our frozen evaluation code strictly partitions \texttt{All-164} into three disjoint sets: $128$ write-required tasks, $34$ genuine no-write refusal tasks ($10$ Retail: \texttt{id} $\in \{10,12,24,25,50,57,62,65,67,68\}$ $+$ $24$ Airline), and $2$ anomalous Retail tasks (\texttt{64, 105}). Moreover, while \emph{excluding} refusal tasks was pre-specified, \emph{isolating} the $34$-task refusal subset as a standalone contrast is treated strictly as Phase~II post-hoc analysis.
+
+\subsection{Post-Hoc Cross-Model and $2\times 2$ Decoupled \texttt{UserSim} Extensions}
+\label{sec:setup_matrix}
+
+Our primary Phase~I suite evaluates five full dual-domain seeds of \texttt{Qwen3-8B} (\texttt{Q4\_K\_M}, \texttt{s42}--\texttt{s4042}, $820$ suites, $5{,}740$ cells, \FiveSeedExecTraj{} executed trajectories; self-play \texttt{u\_mod = actor\_model}).
+After observing the Phase~I aggregate equivalence, we executed two post-hoc stress tests on a single $96$\,GB cloud GPU (\texttt{NVIDIA RTX PRO 6000 Blackwell}, $\sim 21$ GPU-hours total alongside $\sim 18$ local GPU-hours) under the untouched \texttt{v1.0-frozen} harness:
+\begin{enumerate}[leftmargin=1.4em,itemsep=2pt]
+    \item \textbf{Post-Hoc Cross-Model / Quantization Matrix ($3{,}444$ cells)}:
+    evaluating \texttt{qwen3.8:27b-q8\_0:nothink} (matching the flagship checkpoint of \textsc{LeanGuard}; \citealp{sankar2026leanguard}), \texttt{gemma4:31b} (Google cross-family), and \texttt{llama3.3:70b-instruct-q4\_K\_M} (Meta 70B 4-bit scale point) across \texttt{All-164} (\texttt{seed=42}, $7$ arms, $K=3$).
+    \item \textbf{Post-Hoc $2\times 2$ Orthogonal \texttt{Actor}$\times$\texttt{UserSim} Ablation ($700$ off-diagonal cells)}:
+    using \texttt{run\_gate\_c\_pilot.py}'s native \texttt{{-}{-}user-model} flag with two concurrently loaded Ollama models (\texttt{OLLAMA\_MAX\_LOADED\_MODELS=2}), we ran \texttt{8B Actor $\times$ 27B UserSim} and \texttt{27B Actor $\times$ 8B UserSim} on \texttt{Airline-50} (\texttt{seed=42}), completing a seed-matched $2\times 2$ factorial alongside \texttt{8B$\times$8B} and \texttt{27B$\times$27B}.
+\end{enumerate}

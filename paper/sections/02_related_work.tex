@@ -1,0 +1,55 @@
+﻿\section{Related Work}
+\label{sec:related}
+
+Our study sits at the intersection of three literatures: runtime policy enforcement on tool-calling benchmarks, counterfactual intervention and process auditing, and compute-matched test-time scaling for agents.
+Table~\ref{tab:related_comparison} summarizes the exact methodological boundary against our closest full-text-verified neighbors.
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\renewcommand{\arraystretch}{0.96}
+\setlength{\tabcolsep}{2.0pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.55cm}ccccccc@{}}
+\toprule
+\textbf{Work} & \textbf{Setting} & \makecell{\textbf{Same-Prefix}\\\textbf{Fork at $t^*$}} & \makecell{\textbf{A/A Noise}\\\textbf{Control}} & \makecell{\textbf{Resample vs.}\\\textbf{Veto vs.\ Text}} & \makecell{\textbf{Hard Token}\\\textbf{\& Prop.\ Cap}} & \makecell{\textbf{No DB Peek /}\\\textbf{No Fake Tools}} & \makecell{\textbf{Decoupled}\\\textbf{Process Audit}} \\
+\midrule
+\textsc{LeanGuard} \citep{sankar2026leanguard} & $\tau^2$-bench & No & No & \makecell{Partial\\(\texttt{LG}/\texttt{LG+F})} & No & Yes & Guard-only \\
+\textsc{PolicyGuard} \citep{kang2026policyguard} & $\tau^2$-bench & No & No & No & No & Yes & LLM judge \\
+\textsc{Agent-C} \citep{kamath2025agentc} & $\tau$-bench & No & No & \makecell{Decoding\\vs.\ prompt} & No & No & \makecell{Temporal\\spec} \\
+\textsc{Executable FSM} \citep{sun2026executablefsm} & SOP / $\tau^2$ & No & No & No & No & Yes & FSM trace \\
+\textsc{COTA} \citep{jiang2026cota} & $\tau^3$-Retail & Train-only & No & No & No & Yes & No \\
+\textsc{AgentTether} \citep{zhao2026agenttether} & \makecell{$\tau^3$-bench\\(123 fails)} & No & No & \makecell{Retry vs.\\repair} & No & Yes & No \\
+\textsc{VoS} \citep{li2026vos} & ALF/Web/App & Yes & No & \makecell{Rewind\\vs.\ text} & No & Yes & No \\
+\textsc{LivePlan} \citep{liu2026liveplan} & SWE-bench & No & No & \makecell{Fixed\\vs.\ LLM} & No & Yes & No \\
+\textsc{Mid-Harness} \citep{kang2026midharness} & Terminal & No & No & Scaling only & Token axis & Yes & No \\
+\midrule
+\textbf{Ours (\texttt{v1.0-frozen})} & \textbf{$\tau^3$-bench} & \textbf{Yes ($K=3$)} & \textbf{Yes} & \makecell{\textbf{All 3 +}\\\textbf{2 scaling}} & \textbf{Yes (G6)} & \textbf{Yes} & \textbf{Yes (G9)} \\
+\bottomrule
+\end{tabular}
+\caption{Methodological comparison against full-text-verified runtime enforcement and intervention studies. Prior $\tau$-bench guard evaluations either run independent episodes from step~0 (confounding pre-guard divergence with post-guard repair), peek at unread database state, or omit compute-matched resampling and scaling controls.}
+\label{tab:related_comparison}
+\end{table*}
+
+\subsection{Runtime Policy Guards on Tool-Calling Benchmarks}
+Several recent frameworks enforce written business policies during tool execution.
+\textsc{AgentSpec} \citep{wang2025agentspec} compiles trigger--predicate--enforcement rules into a runtime DSL, and \textsc{ToolGuard} \citep{zwerdling2025toolguard} synthesizes modular Python sub-guards from policy documents (implicitly issuing read-only DB checks during verification).
+\textsc{Agent-C} \citep{kamath2025agentc} enforces first-order temporal logic via Z3 and token-level constrained backtracking (\texttt{ConstrainedGen}), outperforming full-response reprompting on \texttt{Qwen3-8B} Retail ($42.11\%$ vs.\ $36.52\%$), but relies on developer-written \texttt{state(...)} projections that peek at unread DB ground truth and injects synthetic \texttt{action\_confirmed} environment tools.
+\textsc{PolicyGuard} \citep{kang2026policyguard} invokes a frontier LLM sub-agent verifier before write tools, substantially improving multi-trial consistency ($\mathrm{Pass}^4$ by $+12.0$, $+6.0$, and $+12.0$\,pp on $\tau^2$-Airline across GPT-5.4, Sonnet~4.6, and Gemini~2.5~Pro), while incurring roughly $\$680$ in verifier API cost, classifying $29/43$ ($67.4\%$) of Airline rules as procedural, documenting literal-\texttt{"yes"} false rejections, and yielding $-0.5$\,pp single-trial $\mathrm{Pass}^1$ on \texttt{Gemini~2.5~Pro} without same-prefix $t^*$ controls.
+\textsc{Executable FSM} \citep{sun2026executablefsm} enforces procedural state machines externally, lifting SOP-Bench scores while initially degrading $\tau^2$-bench Retail ($15/30 \to 9/30$, $3:9$ discordant pairs) under a frozen automaton.
+Closest to our research question, \textsc{LeanGuard} \citep{sankar2026leanguard} evaluates bare rejection (\texttt{LG}) against rejection with rule feedback (\texttt{LG+F}) on $\tau^2$-bench, observing a non-significant $+2.0$\,pp difference ($p=0.13$; $+0.7$\,pp in Retail).
+Because \textsc{LeanGuard} samples independent episodes from step~0 under a stochastic user simulator, $51/73$ ($69.9\%$) of discordant \texttt{Qwen3.8-27B} task pairs between \texttt{LG} and \texttt{LG+F} (their Appendix~H, ``The 27B reversal'') never triggered a rejection in either arm, leaving only $13:9$ ($p=0.52$) pairs with an actual rejection.
+Our same-prefix forking protocol fixes the shared prefix up to $t^*$ under black-box tool interfaces, eliminating pre-interception dialogue divergence.
+
+\subsection{Counterfactual Steering, Intervention Harm, and Process Auditing}
+Multiple studies document that runtime interventions trade rescue against regression.
+\textsc{LivePlan} \citep{liu2026liveplan} reports per-task \texttt{R}$\to$\texttt{U} regressions ($13$--$16$ per model) alongside \texttt{U}$\to$\texttt{R} rescues on SWE-bench, \textsc{VoS} \citep{li2026vos} subtracts no-message rewind effects on recorded prefixes, \textsc{TAG} \citep{lu2026tag} tracks helped/hurt ratios for memory control, and \citet{sawarni2026intervene} apply micro-randomized trials to estimate step-wise causal blip effects of reviewer calls.
+In multi-agent debugging and steering, \textsc{DoVer} \citep{ma2025dover} replays failed runs post-hoc, \citet{shen2026steeringmas} train GRPO steering policies (noting training-free mid-flight prompts yield $+1.84$ single-agent and $-1.04$ to $-7.14$ multi-agent deltas), and \textsc{COTA} \citep{jiang2026cota} trains a $0.5$B pairwise comparator from offline counterfactual forks ($8.42$ H200 GPU-hours on $\tau^3$-Retail).
+\textsc{AgentTether} \citep{zhao2026agenttether} repairs $85/123$ ($69.11\%$, $+26.02$\,pp over blind retry) initially failed $\tau^3$-bench runs via graph-guided diagnosis (driven primarily by long-horizon $\tau^3$-Banking at $49/83 = 59.04\%$ vs.\ $26.51\%$ blind retry), whereas on Retail blind retry alone already recovers $23/26$ ($88.46\%$) failed tasks and runtime intervention adds $+1/0$ ($p=1.00$) over post-hoc guidance.
+\textsc{Reinforced Agent} \citep{ta2026reinforced} attaches an external LLM reviewer ($2.4\times$ wall-clock latency) that lifts the overall three-domain $\tau^2$-bench average from $48.7\%$ to $55.8\%$ ($+7.1$\,pp, and reaches $65.8\%$ on Retail under score-based \texttt{g5} selection), while its progressive feedback configuration (\texttt{r5}) slightly lowers $\tau^2$-Retail from $62.9\%$ to $62.6\%/58.5\%$ and leaves multi-turn harm quantification to future work.
+Finally, \textsc{PAE} \citep{cao2026pae} shows that $27\%$--$78\%$ of apparent $\tau$-bench successes violate written procedures (\emph{corrupt success}), and \textsc{Verifier Tax} \citep{sah2026verifiertax} shows that three-agent verification incurs $2.0$--$2.8\times$ token overhead while uncovering \emph{integrity leaks}.
+We build directly on both insights via a deterministic, AST-decoupled compliance auditor (G9) that separates read-only provenance probing from destructive and specification-mismatch writes.
+
+\subsection{Compute-Matched Test-Time Scaling}
+In single-turn reasoning and coding, \citet{huang2024selfcorrect} question intrinsic self-correction without external feedback, and \citet{olausson2024selfrepair} show that execution-feedback self-repair often fails to beat compute-matched independent sampling.
+For multi-turn agents, \citet{bhandari2026turnbon} study turn-level Best-of-$N$ ($3$--$6\times$ cost), \citet{kim2026ttscoding} compare parallel tournament voting against serial retries by rollout count, \textsc{PACE} \citep{mohammadabadi2026pace} aligns multi-agent coordination and sampling across a six-dimensional resource vector, and \textsc{Mid-Harness} \citep{kang2026midharness} compares action sampling, trajectory-level \texttt{Best-of-T}, and serial restarts along a shared total-token axis (leaving textual verifier rationales to future work).
+Unlike multi-agent blackboard architectures \citep{han2025bmas}, we evaluate single-agent runtime policy guards head-to-head against hard-capped \texttt{restart\_loop2} and \texttt{sample\_bo2} under exact token accounting.

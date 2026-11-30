@@ -1,0 +1,66 @@
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+    font=\small,
+    box/.style={draw=black!75, rounded corners=3pt, align=center, inner sep=4pt, minimum height=0.52cm, line width=0.6pt},
+    trunk/.style={box, fill=blue!7},
+    fork/.style={box, fill=orange!12, draw=orange!70!black, line width=0.9pt},
+    arm/.style={box, fill=gray!8, minimum width=5.2cm, font=\scriptsize},
+    armbest/.style={box, fill=teal!12, draw=teal!65!black, minimum width=5.2cm, font=\scriptsize, line width=0.8pt},
+    armscale/.style={box, fill=purple!8, draw=purple!60!black, minimum width=5.2cm, font=\scriptsize},
+    audit/.style={box, fill=green!8, draw=green!50!black, minimum width=3.2cm, font=\scriptsize},
+    conf/.style={box, fill=red!8, draw=red!60!black, font=\scriptsize},
+    arr/.style={-{Stealth[length=2.2mm]}, line width=0.7pt, draw=black!75},
+    darr/.style={-{Stealth[length=2.2mm]}, dashed, line width=0.7pt, draw=red!65!black}
+]
+
+% ================= Panel (a): Prior Independent Step-0 Runs =================
+\node[font=\bfseries\small, anchor=west] at (0, 5.10) {(a) Prior Evaluations: Independent Step-0 Episodes (e.g., \textsc{LeanGuard})};
+
+\node[conf, minimum width=1.9cm] (p0) at (1.15, 3.85) {Step 0\\Task $i$};
+\node[conf, minimum width=4.3cm] (pa) at (5.65, 4.30) {Arm A (\texttt{LG}): stoch.\ user\\diverges \emph{before} guard};
+\node[conf, minimum width=4.3cm] (pb) at (5.65, 3.40) {Arm B (\texttt{LG+F}): stoch.\ user\\diverges \emph{before} guard};
+\node[conf, minimum width=5.6cm] (pc) at (12.35, 3.85) {\textbf{Pre-interception drift:}\\$51/73$ ($69.9\%$) discordant pairs\\had \textbf{0 rejections} in either arm};
+
+\draw[darr] (p0.east) -- (pa.west);
+\draw[darr] (p0.east) -- (pb.west);
+\draw[darr] (pa.east) -- (pc.west);
+\draw[darr] (pb.east) -- (pc.west);
+
+\draw[gray!45, dashed, line width=0.5pt] (0, 2.76) -- (16.8, 2.76);
+
+% ================= Panel (b): Our Exact t* State-Cloned Protocol =================
+\node[font=\bfseries\small, anchor=west] at (0, 2.44) {(b) Ours (\texttt{v1.0-frozen}): Exact $t^*$ Same-Prefix Counterfactual Forking + Hard BudgetCap + G9 Audit};
+
+\node[trunk, minimum width=2.1cm, font=\scriptsize] (s0) at (1.15, 0.65) {Step 0\\Deterministic\\Trunk ($T{=}0$)};
+\node[fork, minimum width=3.5cm, font=\scriptsize] (st) at (4.80, 0.65) {\textbf{1st Policy Violation $t^*$}\\Clone $\mathcal{S}_{t^*} = (D, h, u, L)$\\(Format errs excluded)};
+
+\node[arm] (a1) at (10.05, 1.75) {\textbf{1.\ \texttt{single\_pass}}: unguarded trunk};
+\node[arm] (a2) at (10.05, 1.20) {\textbf{2.\ \texttt{aa\_fork}}: unguarded noise ($3\times$ rep)};
+\node[arm] (a3) at (10.05, 0.65) {\textbf{3.\ \texttt{resample\_at\_t}}: veto + $T{=}0.7$ retry ($3\times$)};
+\node[arm] (a4) at (10.05, 0.10) {\textbf{4.\ \texttt{veto\_neutral}}: opaque veto ($3\times$)};
+\node[armbest] (a5) at (10.05, -0.45) {\textbf{5.\ \texttt{steer\_rule\_template}}: rule text ($3\times$)};
+
+\node[armscale] (a6) at (10.05, -1.15) {\textbf{6.\ \texttt{restart\_loop2}} ($2\times$ cap, gated)};
+\node[armscale] (a7) at (10.05, -1.70) {\textbf{7.\ \texttt{sample\_bo2}} ($2\times$ cap, \texttt{<pick>})};
+
+\node[audit, minimum height=2.45cm] (g9) at (15.15, 0.78) {\textbf{Dual Evaluation}\\[3pt]Official $\tau^3$ DB\\+ Communicate\\[3pt]\textbf{AST-Decoupled G9:}\\Safe Pass\\Dest.\ vs.\ Spec.\ WW\\\texttt{PROVENANCE\_LEAK}};
+\node[box, fill=yellow!10, draw=yellow!55!black, minimum width=3.2cm, minimum height=1.10cm, font=\scriptsize] (g6) at (15.15, -1.62) {\textbf{Hard Cap (G6)}\\Single: $(34, 320\text{k})$\\Dual: $(62, 640\text{k})$\\4 Ledger Identities};
+
+\draw[arr] (s0.east) -- (st.west);
+\foreach \n in {a1,a2,a3,a4,a5} {
+    \draw[arr] (st.east) -- (\n.west);
+    \draw[arr] (\n.east) -- (g9.west);
+}
+\draw[arr] (s0.south) |- (a6.west);
+\draw[arr] (s0.south) |- (a7.west);
+\draw[arr] (a6.east) -- (g6.west);
+\draw[arr] (a7.east) -- (g6.west);
+\draw[arr] (g6.north) -- (g9.south);
+
+\end{tikzpicture}%
+}
+\caption{Comparison between prior independent step-0 runtime guard evaluations (a) and our \texttt{v1.0-frozen} same-prefix counterfactual forking protocol (b). In \textsc{LeanGuard} Appendix~H \citep{sankar2026leanguard}, $51/73$ ($69.9\%$) of discordant step-0 task pairs never triggered a rejection in either arm; cloning environment, database, user-simulator buffer, and token ledger at the first genuine policy violation $t^*$ fixes the pre-interception prefix so outcomes cannot diverge before a guard fires.}
+\label{fig:protocol}
+\end{figure*}
